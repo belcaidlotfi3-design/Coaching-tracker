@@ -1,0 +1,93 @@
+import React, { useState } from 'react'
+import { supabase } from '../lib/supabase'
+
+export default function Login() {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [mode, setMode] = useState('login')
+
+  async function handleSubmit(e) {
+    e.preventDefault()
+    setLoading(true)
+    setError('')
+    let result
+    if (mode === 'login') {
+      result = await supabase.auth.signInWithPassword({ email, password })
+    } else {
+      result = await supabase.auth.signUp({ email, password })
+      if (!result.error) setError('Vérifiez votre email pour confirmer votre compte.')
+    }
+    if (result.error) setError(result.error.message)
+    setLoading(false)
+  }
+
+  return (
+    <div style={s.page}>
+      <div style={s.card}>
+        <div style={s.logo}>
+          <div style={s.logoIcon}>CG</div>
+          <div>
+            <div style={s.logoTitle}>Crew Guides</div>
+            <div style={s.logoSub}>Suivi des coachings</div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} style={s.form}>
+          <div style={s.field}>
+            <label style={s.label}>Adresse email</label>
+            <input
+              style={s.input}
+              type="email"
+              placeholder="guide@entreprise.com"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              required
+            />
+          </div>
+          <div style={s.field}>
+            <label style={s.label}>Mot de passe</label>
+            <input
+              style={s.input}
+              type="password"
+              placeholder="••••••••"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              required
+            />
+          </div>
+          {error && <div style={s.error}>{error}</div>}
+          <button style={s.btn} type="submit" disabled={loading}>
+            {loading ? 'Chargement...' : mode === 'login' ? 'Se connecter' : 'Créer le compte'}
+          </button>
+        </form>
+
+        <div style={s.toggle}>
+          {mode === 'login' ? (
+            <span>Pas encore de compte ? <button style={s.link} onClick={() => { setMode('signup'); setError('') }}>Créer un compte</button></span>
+          ) : (
+            <span>Déjà un compte ? <button style={s.link} onClick={() => { setMode('login'); setError('') }}>Se connecter</button></span>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const s = {
+  page: { minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', background: 'var(--bg)' },
+  card: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '2rem', width: '100%', maxWidth: 400 },
+  logo: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: '2rem' },
+  logoIcon: { width: 40, height: 40, background: 'var(--accent)', color: 'var(--accent-fg)', borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: 13, fontFamily: "'DM Mono', monospace" },
+  logoTitle: { fontWeight: 600, fontSize: 16 },
+  logoSub: { fontSize: 12, color: 'var(--text2)' },
+  form: { display: 'flex', flexDirection: 'column', gap: 14 },
+  field: { display: 'flex', flexDirection: 'column', gap: 5 },
+  label: { fontSize: 12, fontWeight: 500, color: 'var(--text2)' },
+  input: { padding: '9px 12px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', fontSize: 14, background: 'var(--bg)', color: 'var(--text)', outline: 'none' },
+  error: { fontSize: 13, color: 'var(--red-text)', background: 'var(--red-bg)', padding: '8px 12px', borderRadius: 8 },
+  btn: { padding: '10px', background: 'var(--accent)', color: 'var(--accent-fg)', border: 'none', borderRadius: 'var(--radius)', fontWeight: 600, fontSize: 14, marginTop: 4 },
+  toggle: { marginTop: '1.25rem', textAlign: 'center', fontSize: 13, color: 'var(--text2)' },
+  link: { background: 'none', border: 'none', color: 'var(--text)', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer', fontSize: 13 },
+}

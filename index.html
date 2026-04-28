@@ -1,0 +1,309 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import { supabase } from '../lib/supabase'
+
+const TYPES = ['Performance', 'Comportement', 'Technique', 'Motivation', 'Autre']
+const RESULTS = ['Positif', 'En cours', 'À suivre', 'Négatif']
+
+const badgeStyle = (r) => {
+  const map = {
+    'Positif': { background: 'var(--green-bg)', color: 'var(--green-text)' },
+    'En cours': { background: 'var(--blue-bg)', color: 'var(--blue-text)' },
+    'À suivre': { background: 'var(--amber-bg)', color: 'var(--amber-text)' },
+    'Négatif': { background: 'var(--red-bg)', color: 'var(--red-text)' },
+  }
+  return map[r] || { background: 'var(--surface2)', color: 'var(--text2)' }
+}
+
+const typeBadge = { background: 'var(--surface2)', color: 'var(--text2)' }
+
+function Badge({ label, style }) {
+  return <span style={{ display: 'inline-block', fontSize: 11, padding: '2px 9px', borderRadius: 99, fontWeight: 500, ...style }}>{label}</span>
+}
+
+function Modal({ open, onClose, onSave, session }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const [form, setForm] = useState({ date: today, guide: '', agent: '', type: 'Performance', result: 'Positif', notes: '' })
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (open) setForm({ date: today, guide: '', agent: '', type: 'Performance', result: 'Positif', notes: '' })
+  }, [open])
+
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+
+  async function handleSave() {
+    if (!form.date || !form.guide || !form.agent) { alert('Date, guide et agent sont obligatoires.'); return }
+    setSaving(true)
+    const { error } = await supabase.from('coachings').insert([{ ...form, user_id: session.user.id }])
+    setSaving(false)
+    if (error) { alert('Erreur: ' + error.message); return }
+    onSave()
+    onClose()
+  }
+
+  if (!open) return null
+
+  return (
+    <div style={ms.overlay} onClick={e => e.target === e.currentTarget && onClose()}>
+      <div style={ms.modal}>
+        <div style={ms.header}>
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Nouveau coaching</span>
+          <button onClick={onClose} style={ms.closeBtn}>✕</button>
+        </div>
+        <div style={ms.body}>
+          <Row label="Date"><input style={ms.input} type="date" value={form.date} onChange={e => set('date', e.target.value)} /></Row>
+          <Row label="Crew Guide"><input style={ms.input} type="text" placeholder="Nom du guide" value={form.guide} onChange={e => set('guide', e.target.value)} /></Row>
+          <Row label="Agent"><input style={ms.input} type="text" placeholder="Nom de l'agent" value={form.agent} onChange={e => set('agent', e.target.value)} /></Row>
+          <Row label="Type">
+            <select style={ms.input} value={form.type} onChange={e => set('type', e.target.value)}>
+              {TYPES.map(t => <option key={t}>{t}</option>)}
+            </select>
+          </Row>
+          <Row label="Résultat">
+            <select style={ms.input} value={form.result} onChange={e => set('result', e.target.value)}>
+              {RESULTS.map(r => <option key={r}>{r}</option>)}
+            </select>
+          </Row>
+          <Row label="Notes">
+            <textarea style={{ ...ms.input, height: 80, resize: 'vertical' }} placeholder="Observations, objectifs, points de suivi..." value={form.notes} onChange={e => set('notes', e.target.value)} />
+          </Row>
+        </div>
+        <div style={ms.footer}>
+          <button style={ms.cancelBtn} onClick={onClose}>Annuler</button>
+          <button style={ms.saveBtn} onClick={handleSave} disabled={saving}>{saving ? 'Enregistrement...' : 'Enregistrer'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Row({ label, children }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', alignItems: 'start', gap: 12, marginBottom: 12 }}>
+      <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--text2)', paddingTop: 9 }}>{label}</label>
+      {children}
+    </div>
+  )
+}
+
+export default function Dashboard({ session }) {
+  const [coachings, setCoachings] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [fGuide, setFGuide] = useState('')
+  const [fAgent, setFAgent] = useState('')
+  const [fMonth, setFMonth] = useState('')
+  const [fType, setFType] = useState('')
+  const [deleting, setDeleting] = useState(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const { data } = await supabase.from('coachings').select('*').order('date', { ascending: false })
+    setCoachings(data || [])
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  // Realtime subscription
+  useEffect(() => {
+    const channel = supabase.channel('coachings-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'coachings' }, () => load())
+      .subscribe()
+    return () => supabase.removeChannel(channel)
+  }, [load])
+
+  async function deleteCoaching(id) {
+    if (!confirm('Supprimer ce coaching ?')) return
+    setDeleting(id)
+    await supabase.from('coachings').delete().eq('id', id)
+    setDeleting(null)
+  }
+
+  const guides = [...new Set(coachings.map(c => c.guide))].sort()
+  const agents = [...new Set(coachings.map(c => c.agent))].sort()
+
+  const filtered = coachings.filter(c => {
+    if (fGuide && c.guide !== fGuide) return false
+    if (fAgent && c.agent !== fAgent) return false
+    if (fMonth && !c.date.startsWith(fMonth)) return false
+    if (fType && c.type !== fType) return false
+    return true
+  })
+
+  const thisMonth = new Date().toISOString().slice(0, 7)
+  const stats = {
+    total: coachings.length,
+    guides: guides.length,
+    agents: agents.length,
+    month: coachings.filter(c => c.date.startsWith(thisMonth)).length,
+  }
+
+  const userName = session.user.email.split('@')[0]
+
+  return (
+    <div style={ds.page}>
+      {/* Sidebar */}
+      <aside style={ds.sidebar}>
+        <div style={ds.sideTop}>
+          <div style={ds.logoIcon}>CG</div>
+          <div style={ds.logoText}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>Crew Guides</div>
+            <div style={{ fontSize: 11, color: 'var(--text3)' }}>Coachings</div>
+          </div>
+        </div>
+        <nav style={ds.nav}>
+          <div style={ds.navItem}>
+            <span style={ds.navIcon}>◼</span> Tableau de bord
+          </div>
+        </nav>
+        <div style={ds.sideBottom}>
+          <div style={ds.avatar}>{userName[0].toUpperCase()}</div>
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            <div style={{ fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userName}</div>
+            <div style={{ fontSize: 11, color: 'var(--text3)' }}>Crew Guide</div>
+          </div>
+          <button style={ds.logoutBtn} onClick={() => supabase.auth.signOut()} title="Déconnexion">↩</button>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <main style={ds.main}>
+        <div style={ds.topbar}>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 600 }}>Suivi des coachings</div>
+            <div style={{ fontSize: 12, color: 'var(--text2)', marginTop: 2 }}>Par crew guide et par agent</div>
+          </div>
+          <button style={ds.addBtn} onClick={() => setModalOpen(true)}>+ Nouveau coaching</button>
+        </div>
+
+        {/* Stats */}
+        <div style={ds.statsGrid}>
+          {[
+            { label: 'Total coachings', val: stats.total },
+            { label: 'Guides actifs', val: stats.guides },
+            { label: 'Agents coachés', val: stats.agents },
+            { label: 'Ce mois-ci', val: stats.month },
+          ].map(s => (
+            <div key={s.label} style={ds.statCard}>
+              <div style={ds.statLabel}>{s.label}</div>
+              <div style={ds.statVal}>{s.val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Filters */}
+        <div style={ds.filters}>
+          <select style={ds.select} value={fGuide} onChange={e => setFGuide(e.target.value)}>
+            <option value="">Tous les guides</option>
+            {guides.map(g => <option key={g}>{g}</option>)}
+          </select>
+          <select style={ds.select} value={fAgent} onChange={e => setFAgent(e.target.value)}>
+            <option value="">Tous les agents</option>
+            {agents.map(a => <option key={a}>{a}</option>)}
+          </select>
+          <input style={ds.select} type="month" value={fMonth} onChange={e => setFMonth(e.target.value)} />
+          <select style={ds.select} value={fType} onChange={e => setFType(e.target.value)}>
+            <option value="">Tous les types</option>
+            {TYPES.map(t => <option key={t}>{t}</option>)}
+          </select>
+          {(fGuide || fAgent || fMonth || fType) && (
+            <button style={ds.clearBtn} onClick={() => { setFGuide(''); setFAgent(''); setFMonth(''); setFType('') }}>Réinitialiser</button>
+          )}
+        </div>
+
+        {/* Table */}
+        <div style={ds.tableWrap}>
+          {loading ? (
+            <div style={ds.empty}>Chargement...</div>
+          ) : filtered.length === 0 ? (
+            <div style={ds.empty}>
+              {coachings.length === 0 ? 'Aucun coaching enregistré. Cliquez sur "+ Nouveau coaching" pour commencer.' : 'Aucun résultat pour ces filtres.'}
+            </div>
+          ) : (
+            <table style={ds.table}>
+              <thead>
+                <tr>
+                  {['Date', 'Crew Guide', 'Agent', 'Type', 'Résultat', 'Notes', ''].map(h => (
+                    <th key={h} style={ds.th}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(c => (
+                  <tr key={c.id} style={ds.tr}>
+                    <td style={ds.td}>
+                      <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12 }}>{c.date}</span>
+                    </td>
+                    <td style={ds.td}><span style={{ fontWeight: 500 }}>{c.guide}</span></td>
+                    <td style={ds.td}>{c.agent}</td>
+                    <td style={ds.td}><Badge label={c.type} style={typeBadge} /></td>
+                    <td style={ds.td}><Badge label={c.result} style={badgeStyle(c.result)} /></td>
+                    <td style={{ ...ds.td, color: 'var(--text2)', fontSize: 12, maxWidth: 240 }}>{c.notes || '—'}</td>
+                    <td style={ds.td}>
+                      <button
+                        style={ds.delBtn}
+                        onClick={() => deleteCoaching(c.id)}
+                        disabled={deleting === c.id}
+                      >
+                        {deleting === c.id ? '...' : 'Suppr.'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 10 }}>
+          {filtered.length} coaching{filtered.length !== 1 ? 's' : ''} affiché{filtered.length !== 1 ? 's' : ''}
+        </div>
+      </main>
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} onSave={load} session={session} />
+    </div>
+  )
+}
+
+const ds = {
+  page: { display: 'flex', minHeight: '100vh', background: 'var(--bg)' },
+  sidebar: { width: 220, background: 'var(--surface)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', padding: '1.25rem', flexShrink: 0 },
+  sideTop: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: '2rem' },
+  logoIcon: { width: 36, height: 36, background: 'var(--accent)', color: 'var(--accent-fg)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, fontFamily: "'DM Mono', monospace", flexShrink: 0 },
+  logoText: {},
+  nav: { flex: 1 },
+  navItem: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--surface2)', fontSize: 13, fontWeight: 500, cursor: 'pointer' },
+  navIcon: { fontSize: 8 },
+  sideBottom: { display: 'flex', alignItems: 'center', gap: 8, paddingTop: '1rem', borderTop: '1px solid var(--border)', marginTop: '1rem' },
+  avatar: { width: 30, height: 30, background: 'var(--accent)', color: 'var(--accent-fg)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 },
+  logoutBtn: { background: 'none', border: 'none', color: 'var(--text2)', fontSize: 16, cursor: 'pointer', padding: '2px 4px' },
+  main: { flex: 1, padding: '2rem', overflow: 'auto' },
+  topbar: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem', flexWrap: 'wrap', gap: 12 },
+  addBtn: { padding: '9px 18px', background: 'var(--accent)', color: 'var(--accent-fg)', border: 'none', borderRadius: 'var(--radius)', fontWeight: 600, fontSize: 13 },
+  statsGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: '1.5rem' },
+  statCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px 16px' },
+  statLabel: { fontSize: 11, color: 'var(--text2)', fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 },
+  statVal: { fontSize: 26, fontWeight: 600 },
+  filters: { display: 'flex', gap: 8, marginBottom: '1rem', flexWrap: 'wrap' },
+  select: { fontSize: 13, padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface)', color: 'var(--text)' },
+  clearBtn: { fontSize: 12, padding: '7px 12px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', overflow: 'hidden' },
+  table: { width: '100%', borderCollapse: 'collapse' },
+  th: { padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 600, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '0.05em', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' },
+  tr: { borderBottom: '1px solid var(--border)' },
+  td: { padding: '11px 14px', fontSize: 13, verticalAlign: 'middle' },
+  delBtn: { fontSize: 11, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 6px', borderRadius: 5 },
+  empty: { textAlign: 'center', padding: '3rem', color: 'var(--text2)', fontSize: 14 },
+}
+
+const ms = {
+  overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: '1rem' },
+  modal: { background: 'var(--surface)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)', width: '100%', maxWidth: 460, boxShadow: '0 20px 60px rgba(0,0,0,0.15)' },
+  header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid var(--border)' },
+  closeBtn: { background: 'none', border: 'none', fontSize: 14, color: 'var(--text2)', cursor: 'pointer', padding: '4px 8px' },
+  body: { padding: '20px' },
+  footer: { display: 'flex', gap: 8, justifyContent: 'flex-end', padding: '14px 20px', borderTop: '1px solid var(--border)' },
+  input: { width: '100%', padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, background: 'var(--bg)', color: 'var(--text)' },
+  cancelBtn: { padding: '8px 16px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontSize: 13, cursor: 'pointer' },
+  saveBtn: { padding: '8px 20px', background: 'var(--accent)', color: 'var(--accent-fg)', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer' },
+}
